@@ -20,7 +20,7 @@ def norm(n):
     return re.sub(r"\b(AFC|FC)\b", "", n).strip()
 
 def football():
-    h = {"X-Auth-Token": os.environ["FOOTBALL_KEY"]}
+    h = {"X-Auth-Token": os.environ["FOOTBALL_KEY"].strip()}
     base = "https://api.football-data.org/v4/competitions/PL/"
     table = json.loads(get(base + "standings", h))["standings"][0]["table"]
     games = json.loads(get(base + "matches", h))["matches"]
@@ -28,7 +28,7 @@ def football():
 
 def odds():
     url = ("https://api.the-odds-api.com/v4/sports/soccer_epl/odds?regions=eu&markets=h2h&apiKey="
-           + os.environ["ODDS_KEY"])
+           + os.environ["ODDS_KEY"].strip())
     out = {}
     for g in json.loads(get(url)):
         home, away = g["home_team"], g["away_team"]
@@ -92,6 +92,37 @@ def send(page):
         smtp.login(user, pw)
         smtp.send_message(msg)
 
+CSS = """:root{color-scheme:light dark;--bg:#eef3ef;--card:#fff;--ink:#14261d;--line:#cbd8cf;--pick:#37003c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1c16;--card:#182a21;--ink:#eaf4ee;--line:#2e473a;--pick:#7dffb0;--on:#10201a}}
+body{font:16px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--ink);max-width:640px;margin:auto;padding:16px}
+h1{font-size:2.6rem;margin:0}a{color:inherit}
+article,details{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:10px}
+.picks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+button{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:6px;padding:8px;cursor:pointer}
+button[aria-pressed=true]{background:var(--pick);color:var(--on)}
+button:disabled{opacity:.6}summary{font-weight:600;cursor:pointer}"""
+
+JS = """let p={};try{p=JSON.parse(localStorage.getItem('picks'))||{}}catch(e){}
+document.querySelectorAll('[data-g]').forEach(a=>{
+const b=[...a.querySelectorAll('button')],g=a.dataset.g;
+const shut=()=>Date.now()>=Date.parse(a.dataset.k);
+const draw=()=>b.forEach((x,i)=>{x.setAttribute('aria-pressed',p[g]===i);x.disabled=shut()});
+b.forEach((x,i)=>x.onclick=()=>{if(!shut()){p[g]=i;try{localStorage.setItem('picks',JSON.stringify(p))}catch(e){}}draw()});
+draw()});"""
+
+def matches(upcoming, chances):
+    out = []
+    for g in upcoming[:10]:
+        h, a = norm(g["homeTeam"]["name"]), norm(g["awayTeam"]["name"])
+        c = chances.get((h, a))
+        labels = [h + " win", "Draw", a + " win"]
+        buttons = "".join(f"<button><b>{str(c[i]) + '%' if c else ''}</b><br>{esc(t)}</button>"
+                          for i, t in enumerate(labels))
+        when = g["utcDate"][:16].replace("T", " ")
+        out.append(f'<article data-g="{esc(h + "-" + a)}" data-k="{esc(g["utcDate"])}">'
+                   f'<p>{esc(h)} v {esc(a)}, {when} UTC</p><div class="picks">{buttons}</div></article>')
+    return "".join(out) or "<p>No matches listed.</p>"
+
 def render(table, games, chances, items):
     names = [norm(r["team"]["name"]) for r in table]
     by_team = {n: about(n, items) for n in names}
@@ -116,10 +147,11 @@ def render(table, games, chances, items):
     now = dt.datetime.now(dt.timezone.utc).strftime("%d %B %Y, %H:%M UTC")
     return ('<!doctype html><html lang="en"><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1"><title>Easy Pick</title>'
-            '<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui;max-width:640px;margin:auto;padding:16px}'
-            'details{border-bottom:1px solid gray;padding:10px}summary{font-weight:600;cursor:pointer}</style>'
+            f"<style>{CSS}</style>"
             f'<h1>Easy Pick</h1><p>Updated {now}. Chances come from averaged bookmaker odds. '
-            'Summaries are written by AI from the linked headlines. Not betting advice, 18+.</p>' + "".join(cards))
+            'News is from BBC and Guardian. Not betting advice, 18+.</p>'
+            '<h2>Make your picks</h2>' + matches(upcoming, chances) +
+            '<h2>Teams</h2>' + "".join(cards) + f"<script>{JS}</script>")
 
 if __name__ == "__main__":
     table, games = football()
